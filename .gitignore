@@ -1,0 +1,12 @@
+# Local LanMessenger runtime data (when a data directory is inside the checkout).
+identity.pem
+state.json
+instance
+WebView2/
+.tmp-*
+.lanmessenger-data/
+.lanmessenger-media/
+
+# Temporary build artifacts, including an executable retained while it is running.
+.icon-build-*/
+*.test.exe

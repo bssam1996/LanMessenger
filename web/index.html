@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme-preference="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f8f5">
+  <title>LanMessenger</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <header class="brand">
+        <img src="/icon.svg" alt="" width="42" height="42">
+        <div><h1>LanMessenger</h1><span class="brand-sub">Local network</span></div>
+        <button id="settings-button" class="icon-button settings-button" title="Settings" aria-label="Settings">⚙</button>
+      </header>
+      <div class="self-card">
+        <span class="avatar self-avatar" id="self-avatar">LM</span>
+        <div class="self-info"><strong id="self-name">This PC</strong><small id="self-ip">Connecting…</small></div>
+        <span class="online-dot" title="Local app running"></span>
+      </div>
+      <div class="list-tools">
+        <label class="search-box"><span aria-hidden="true">⌕</span><input id="search" placeholder="Find a device" autocomplete="off" aria-label="Find a device"></label>
+        <button id="add-device" class="icon-button add-button" title="Add a device" aria-label="Add a device">＋</button>
+      </div>
+      <nav class="filters" aria-label="Device filters">
+        <button class="filter active" data-filter="all">All</button>
+        <button class="filter" data-filter="favorites">Favorites</button>
+        <button class="filter" data-filter="requests">Requests <span id="request-count" hidden>0</span></button>
+      </nav>
+      <div class="list-title"><span>Devices</span><span id="online-count">0 online</span></div>
+      <div id="device-list" class="device-list"></div>
+      <footer class="sidebar-footer">
+        <span class="shield">◈</span><div><strong>LAN only</strong><small>Encrypted device-to-device</small></div>
+      </footer>
+    </aside>
+    <main class="workspace">
+      <section id="welcome" class="welcome">
+        <div class="welcome-art" aria-hidden="true">
+          <div class="ring ring-one"></div><div class="ring ring-two"></div>
+          <div class="computer computer-left"><span></span></div>
+          <div class="connection"><i></i><i></i><i></i></div>
+          <div class="computer computer-right"><span></span></div>
+        </div>
+        <h2>Say hello on your LAN.</h2>
+        <p>Choose a device on the left to send a message, share a file, or request a connection.</p>
+        <button class="primary" id="welcome-add">Add a device</button>
+        <button class="text-button" id="welcome-firewall">Configure Windows firewall</button>
+      </section>
+      <section id="chat" class="chat" hidden>
+        <header class="chat-header">
+          <span id="chat-avatar" class="avatar large-avatar"></span>
+          <div class="chat-heading"><h2 id="chat-name"></h2><span id="chat-status"></span></div>
+          <button id="favorite-button" class="icon-button star-button" aria-label="Toggle favorite" title="Toggle favorite">☆</button>
+          <button id="details-button" class="icon-button" aria-label="Device details" title="Device details">⋯</button>
+        </header>
+        <div id="trust-banner" class="trust-banner" hidden></div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="drop-hint" class="drop-hint" hidden>Drop files to send them</div>
+        <div class="composer-wrap">
+          <div id="transfer-status" class="transfer-status" hidden></div>
+          <form id="composer" class="composer">
+            <div id="emoji-picker" class="emoji-picker" hidden></div>
+            <div class="composer-tools">
+              <button type="button" id="emoji-button" class="icon-button" title="Emojis" aria-label="Emojis">☺</button>
+              <button type="button" id="gif-button" class="icon-button gif-button" title="Choose a local GIF" aria-label="Choose a local GIF">GIF</button>
+              <button type="button" id="attach-button" class="icon-button paperclip" title="Attach files" aria-label="Attach files">⌇</button>
+            </div>
+            <textarea id="message-input" rows="1" maxlength="65536" placeholder="Write a message…" aria-label="Message"></textarea>
+            <button id="send-button" class="send-button" type="submit" title="Send message" aria-label="Send message">➤</button>
+            <input type="file" id="file-input" multiple hidden>
+            <input type="file" id="gif-input" accept="image/gif" multiple hidden>
+          </form>
+          <div class="composer-foot"><span>Enter to send · Shift + Enter for a new line</span><span>Local transfer <span class="tiny-dot"></span></span></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="add-dialog">
+    <div class="dialog-header"><div><h2>Add a device</h2><p>Find a computer on the same local network.</p></div><button class="icon-button close-dialog" aria-label="Close">×</button></div>
+    <form id="lookup-form" class="dialog-section">
+      <label for="ip-input">IP address</label>
+      <div class="input-row"><input id="ip-input" required placeholder="192.168.1.42" autocomplete="off"><button class="primary" type="submit">Find</button></div>
+      <small>Find the IP address in LanMessenger on the other computer.</small>
+    </form>
+    <form id="favorite-form" class="dialog-section">
+      <label for="hostname-input">Save a favorite hostname</label>
+      <div class="input-row"><input id="hostname-input" required placeholder="OFFICE-PC" autocomplete="off"><button type="submit" class="secondary">Save</button></div>
+      <small>Favorites appear when the matching device is discovered.</small>
+    </form>
+  </dialog>
+  <dialog id="settings-dialog">
+    <div class="dialog-header"><div><h2>Settings</h2><p>Manage this device and local storage.</p></div><button class="icon-button close-dialog" aria-label="Close">×</button></div>
+    <form id="settings-form">
+      <div class="dialog-section">
+        <h3>Preferences</h3>
+        <label class="theme-row" for="theme"><span><strong>Appearance</strong><small>Choose a color theme for LanMessenger.</small></span>
+          <select id="theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <label id="startup-row" class="toggle-row"><span><strong>Start with Windows</strong><small>Run in the notification area when you sign in.</small></span><input type="checkbox" id="startup"></label>
+        <label class="toggle-row"><span><strong>Message notifications</strong><small>Show connection requests and incoming messages.</small></span><input type="checkbox" id="notifications"></label>
+      </div>
+      <div class="dialog-section">
+        <h3>Storage</h3>
+        <label for="media-dir">Media and file folder</label>
+        <div class="input-row"><input id="media-dir" required><button type="button" id="open-folder" class="secondary">Open</button></div>
+        <small>File copies are saved here. Existing files stay in their current folders.</small>
+        <div class="field-grid">
+          <div><label for="retention">Keep message history (days)</label><input id="retention" type="number" min="0" max="36500" required><small>0 keeps history forever. Saved files are retained.</small></div>
+          <div><label for="max-file">File size limit (MB)</label><input id="max-file" type="number" min="1" max="2048" required><small>Applies to incoming and outgoing files.</small></div>
+        </div>
+      </div>
+      <div class="dialog-section" id="firewall-section">
+        <h3>Windows firewall</h3>
+        <p>Allow LanMessenger TCP and UDP traffic from the local subnet. Windows will request administrator approval.</p>
+        <button type="button" class="secondary" id="firewall-button">Add firewall exceptions</button>
+      </div>
+      <div class="dialog-section identity-section"><h3>This device</h3><span id="settings-identity"></span><code id="settings-fingerprint"></code></div>
+      <div class="dialog-footer"><button type="button" class="secondary close-dialog">Cancel</button><button class="primary" type="submit">Save settings</button></div>
+    </form>
+  </dialog>
+  <dialog id="details-dialog">
+    <div class="dialog-header"><div><h2>Device details</h2><p id="detail-name"></p></div><button class="icon-button close-dialog" aria-label="Close">×</button></div>
+    <div class="dialog-section"><label>IP address</label><p id="detail-ip"></p><label>Device fingerprint</label><code id="detail-id"></code><small>Compare the fingerprint with the other PC to verify its identity.</small></div>
+    <div class="dialog-footer"><button class="secondary" id="block-button">Block device</button><button class="primary close-dialog">Done</button></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
