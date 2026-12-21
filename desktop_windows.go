@@ -16,7 +16,10 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const desktopClass = "LanMessengerDesktop"
+const (
+	desktopClass   = "LanMessengerDesktop"
+	wmDesktopFocus = 0x8010
+)
 
 type desktopWindow struct {
 	address, dataDir string
@@ -143,7 +146,7 @@ func (d *desktopWindow) open() error {
 	view.PutIsPasswordAutosaveEnabled(false)
 	view.PutIsSwipeNavigationEnabled(false)
 	d.applyTheme()
-	view.Resize()
+	d.resize()
 	view.Navigate(d.address)
 	d.show()
 	return nil
@@ -170,8 +173,48 @@ func (d *desktopWindow) show() {
 	user32.NewProc("SetForegroundWindow").Call(d.window)
 	if d.view != nil {
 		d.view.Show()
-		d.view.Resize()
-		d.view.Focus()
+		d.resize()
+		d.requestFocus()
+	}
+}
+
+func (d *desktopWindow) requestFocus() {
+	if d.window != 0 && d.view != nil {
+		postMessage.Call(d.window, wmDesktopFocus, 0, 0)
+	}
+}
+
+func (d *desktopWindow) restoreFocus() {
+	if d.window == 0 || d.view == nil {
+		return
+	}
+	focus, _, _ := user32.NewProc("GetFocus").Call()
+	enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(d.window)
+	visible, _, _ := user32.NewProc("IsWindowVisible").Call(d.window)
+	if focus != d.window || enabled == 0 || visible == 0 {
+		return
+	}
+	// A native file picker or another modal dialog can temporarily prevent the
+	// controller from accepting focus. The Chromium.Focus helper calls os.Exit
+	// on that error, so use the controller directly and let Windows restore focus.
+	if controller := d.view.GetController(); controller != nil {
+		_ = controller.MoveFocus(edge.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+	}
+}
+
+func (d *desktopWindow) resize() {
+	if d.window == 0 || d.view == nil {
+		return
+	}
+	var bounds edge.Rect
+	ok, _, _ := user32.NewProc("GetClientRect").Call(d.window, uintptr(unsafe.Pointer(&bounds)))
+	if ok == 0 || bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top {
+		return
+	}
+	// Resizing during minimize, restore, or modal-window transitions is best
+	// effort. A rejected bounds update must never terminate the LAN service.
+	if controller := d.view.GetController(); controller != nil {
+		_ = controller.PutBounds(bounds)
 	}
 }
 
@@ -207,11 +250,18 @@ func (d *desktopWindow) applyTheme() {
 	d.themeApplied, d.dark = true, dark
 
 	var darkMode int32
+	background := edge.COREWEBVIEW2_COLOR{A: 255, R: 247, G: 249, B: 246}
 	if dark {
 		darkMode = 1
-		d.view.SetBackgroundColour(19, 27, 25, 255)
-	} else {
-		d.view.SetBackgroundColour(247, 249, 246, 255)
+		background = edge.COREWEBVIEW2_COLOR{A: 255, R: 19, G: 27, B: 25}
+	}
+	if controller := d.view.GetController(); controller != nil {
+		if controller2 := controller.GetICoreWebView2Controller2(); controller2 != nil {
+			// QueryInterface owns a COM reference. Both controller interfaces
+			// have the same IUnknown methods at the beginning of their vtables.
+			_ = controller2.PutDefaultBackgroundColor(background)
+			(*edge.ICoreWebView2Controller)(unsafe.Pointer(controller2)).Release()
+		}
 	}
 	setAttribute := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 	if setAttribute.Find() == nil {
@@ -242,7 +292,7 @@ func (d *desktopWindow) windowProc(window uintptr, message uint32, wparam, lpara
 			if wparam == 1 {
 				d.view.Hide()
 			} else {
-				d.view.Resize()
+				d.resize()
 				d.view.Show()
 			}
 		}
@@ -251,9 +301,12 @@ func (d *desktopWindow) windowProc(window uintptr, message uint32, wparam, lpara
 			d.view.NotifyParentWindowPositionChanged()
 		}
 	case 0x0007: // WM_SETFOCUS
-		if d.view != nil {
-			d.view.Focus()
-		}
+		// Modal dialogs can send WM_SETFOCUS while their close operation is still
+		// unwinding. Queue focus restoration onto the normal window message loop.
+		d.requestFocus()
+	case wmDesktopFocus:
+		d.restoreFocus()
+		return 0
 	case 0x001A, 0x031A: // WM_SETTINGCHANGE, WM_THEMECHANGED
 		d.applyTheme()
 	}

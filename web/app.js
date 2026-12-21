@@ -381,9 +381,14 @@ $("emoji-button").addEventListener("click", () => { $("emoji-picker").hidden = !
 $("attach-button").addEventListener("click", () => $("file-input").click());
 $("gif-button").addEventListener("click", () => $("gif-input").click());
 for (const id of ["file-input", "gif-input"]) {
-  $(id).addEventListener("change", () => {
-    uploadFiles(Array.from($(id).files));
-    $(id).value = "";
+  const input = $(id);
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files || []);
+    input.value = "";
+    if (files.length) void uploadFiles(files);
+  });
+  input.addEventListener("cancel", () => {
+    input.value = "";
   });
 }
 $("message-input").addEventListener("input", resizeInput);
