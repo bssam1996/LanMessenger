@@ -11,12 +11,15 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 //go:embed web/*
@@ -99,6 +102,7 @@ func (u *WebUI) start() (string, error) {
 	mux.HandleFunc("/api/settings", u.settings)
 	mux.HandleFunc("/api/firewall", u.firewall)
 	mux.HandleFunc("/api/open-folder", u.openFolder)
+	mux.HandleFunc("/api/open-link", openLink)
 	u.server = &http.Server{
 		Handler: u.protect(mux), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Minute, WriteTimeout: 15 * time.Minute, IdleTimeout: 30 * time.Second,
@@ -507,6 +511,48 @@ func (u *WebUI) firewall(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := addFirewall(); err != nil {
 		apiError(w, err, 400)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func webLink(raw string) (string, error) {
+	invalid := errors.New("Only valid HTTP and HTTPS links can be opened")
+	if strings.ContainsAny(raw, "\\\"<>") || strings.IndexFunc(raw, unicode.IsSpace) >= 0 ||
+		strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", invalid
+	}
+	target, err := url.Parse(raw)
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") ||
+		target.Hostname() == "" || target.User != nil || strings.HasSuffix(target.Host, ":") {
+		return "", invalid
+	}
+	if port := target.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return "", invalid
+		}
+	}
+	return target.String(), nil
+}
+
+func openLink(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var request struct {
+		URL string `json:"url"`
+	}
+	if err := decodeJSON(w, r, &request, maxTextBytes*9+1024); err != nil {
+		apiError(w, err, http.StatusBadRequest)
+		return
+	}
+	target, err := webLink(request.URL)
+	if err != nil {
+		apiError(w, err, http.StatusBadRequest)
+		return
+	}
+	if err := openTarget(target); err != nil {
+		apiError(w, err, http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})

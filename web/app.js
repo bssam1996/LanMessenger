@@ -257,6 +257,55 @@ function attachmentBubble(message, bubble) {
   bubble.append(link);
 }
 
+function renderMessageText(bubble, text) {
+  let offset = 0;
+  for (const match of text.matchAll(/(?<![\w@])(?:https?:\/\/|www\.)[^\s<>"'\\]+/gi)) {
+    const candidate = match[0];
+    let end = candidate.length;
+    // Keep sentence punctuation and enclosing brackets outside the link.
+    const pairs = {")": "(", "]": "[", "}": "{"};
+    const excess = {};
+    for (const [close, open] of Object.entries(pairs)) {
+      excess[close] = candidate.split(close).length - candidate.split(open).length;
+    }
+    while (end > 0) {
+      const last = candidate[end - 1];
+      if (/[.,!?;:…。，！？、”’]/u.test(last)) {
+        end--;
+      } else if (excess[last] > 0) {
+        excess[last]--;
+        end--;
+      } else {
+        break;
+      }
+    }
+    const label = candidate.slice(0, end);
+    const address = /^www\./i.test(label) ? "https://" + label : label;
+    if (!/^https?:\/\/[^/]/i.test(address)) continue;
+    let target;
+    try {
+      target = new URL(address);
+    } catch {
+      continue;
+    }
+    if (target.username || target.password || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(label)) continue;
+    bubble.append(text.slice(offset, match.index));
+    const link = button(label, "message-link", async event => {
+      if (!event.isTrusted) return;
+      try {
+        await api("/api/open-link", {url: target.href});
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+    link.setAttribute("role", "link");
+    link.title = "Open in default browser\n" + target.href;
+    bubble.append(link);
+    offset = match.index + end;
+  }
+  bubble.append(text.slice(offset));
+}
+
 async function loadMessages(id) {
   if (!id) return;
   const messages = await api("/api/messages?peer=" + encodeURIComponent(id));
@@ -282,7 +331,7 @@ async function loadMessages(id) {
     const row = node("div", "message-row" + (message.incoming ? "" : " outgoing"));
     const bubble = node("div", "message-bubble");
     if (message.filename) attachmentBubble(message, bubble);
-    else bubble.textContent = message.text || "";
+    else renderMessageText(bubble, message.text || "");
     const time = date.toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
     row.append(bubble, node("span", "message-meta", time + (message.incoming ? "" : " · Delivered")));
     list.append(row);

@@ -67,6 +67,7 @@ flowchart TD
 ### Everyday operation
 
 - Open a conversation from the sidebar. Type a message and press **Enter**, or use **Shift + Enter** for a new line.
+- Click an HTTP, HTTPS, or `www.` link in a message to open it in your default browser. You can also focus the link with **Tab** and press **Enter**. LanMessenger hands the address to the operating system only when you activate the link. The browser handles the destination, including any Internet access.
 - Use the emoji button to insert an emoji. Use the GIF button for a local animated GIF file, the attachment button for files, or drag files into the conversation.
 - Use the star button to toggle a hostname favorite. The **Favorites** filter shows saved hostnames and their matching devices.
 - Open **Device details** to see the peer's IP address and cryptographic fingerprint, or to block or unblock that device.
@@ -353,6 +354,8 @@ Eligible IPv4 address ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
 The LAN identity certificate is self-signed. The client verifies the certificate signature and validity and checks the expected fingerprint, and the recipient checks the sender's fingerprint against its saved approval. The initial trust decision is the user's approval of the presented identity. Independently comparing fingerprints verifies a first connection before approval.
 
 The UI API binds to loopback and uses a randomly generated session token for authenticated requests. Its host and origin checks prevent ordinary network access to the API, and the embedded renderer permits content requests to the exact local UI origin. Embedded HTML, CSS, JavaScript and icons are shipped with the executable.
+
+The authenticated local `POST /api/open-link` endpoint validates HTTP and HTTPS addresses before asking the operating system to open the default browser. Pasted links remain plain text in history and travel as ordinary chat messages. The app performs no page fetch or preview for these links.
 
 ### Peer protocol endpoints
 

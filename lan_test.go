@@ -207,6 +207,28 @@ func TestLocalUIProtection(t *testing.T) {
 	}
 }
 
+func TestWebLink(t *testing.T) {
+	for _, address := range []string{
+		"https://example.com/search?q=hello%20world&lang=en#results",
+		"http://192.168.1.20:8080/docs",
+		"https://[::1]/",
+	} {
+		if got, err := webLink(address); err != nil || got != address {
+			t.Errorf("webLink(%q) = %q, %v", address, got, err)
+		}
+	}
+	for _, address := range []string{
+		"javascript:alert(1)", "file:///C:/test.txt", "data:text/plain,hello",
+		"ms-settings:privacy", "//example.com", "https:example.com", "http:///path",
+		"https://user@example.com", "https://example.com:99999", "http://example.com:",
+		"https://example.com/\r\n", `https://example.com\folder`, `https://example.com/"`,
+	} {
+		if _, err := webLink(address); err == nil {
+			t.Errorf("accepted invalid link %q", address)
+		}
+	}
+}
+
 func TestThemePreferencePersistence(t *testing.T) {
 	store, err := newStore(t.TempDir())
 	if err != nil {
