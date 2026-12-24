@@ -29,7 +29,7 @@ jobs:
           mkdir release
           GOARCH=amd64 go build -trimpath -ldflags='-H=windowsgui -s -w' -o release/LanMessenger.exe .
           GOARCH=arm64 go build -trimpath -ldflags='-H=windowsgui -s -w' -o release/LanMessenger-arm64.exe .
-          cp dist/THIRD_PARTY_NOTICES.txt release/
+          cp THIRD_PARTY_NOTICES.txt release/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows

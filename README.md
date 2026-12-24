@@ -460,6 +460,32 @@ Go 1.23 or later is required. The messaging backend uses the Go standard library
 
 The distributed executables are accompanied by [third-party license notices](dist/THIRD_PARTY_NOTICES.txt).
 
+### Build all distributions on Windows
+
+Double-click [build-dist.cmd](build-dist.cmd) or run it from the repository root in PowerShell.
+
+```powershell
+.\build-dist.cmd
+```
+
+Install Go on your PATH and the [Android build tools](#build-android-in-powershell) first. The script looks for Android Studio's bundled JDK and the Android SDK in their standard Windows locations. Set `JAVA_HOME` and `ANDROID_HOME` for custom installations.
+
+The script uses your existing Android signing key in `%USERPROFILE%\.android\LanMessenger`. For a **new installation only**, use `.\build-dist.cmd -CreateKey` once. To update an existing installation, use its original key.
+
+The script runs Go tests, Go vet and Android lint, builds both Windows executables, then signs and checks the APK. It stages everything before updating these files in `dist\` and leaves other files alone.
+
+| Output | Contents |
+| --- | --- |
+| `LanMessenger.exe` | Windows x64 |
+| `LanMessenger-arm64.exe` | Windows ARM64 |
+| `LanMessenger.apk` | Signed Android release for ARM64 and x86-64 |
+| `THIRD_PARTY_NOTICES.txt` | Copy of the [license notices](THIRD_PARTY_NOTICES.txt) |
+| `SHA256SUMS.txt` | SHA-256 checksums of the four files above |
+
+The default Android version is `1.0.2`. Use `.\build-dist.cmd -Version 1.0.3` to set a higher version for one build. Add `-Offline` to use cached Go modules and Gradle dependencies once the Gradle wrapper and SDK are installed. The script does not publish releases.
+
+If LanMessenger is running, exit it from the tray and reopen it to use the new executable. Windows may keep the old executable locked. Once the app exits, you can remove the temporary folder identified in the build warning.
+
 ### Build Windows executables in PowerShell
 
 ```powershell
@@ -535,7 +561,7 @@ Exit the running instance from the tray, replace the executable with the new bui
 
 ## 10. Publishing a GitHub release
 
-The [release workflow](.github/workflows/release.yml) builds both Windows executables and the Android APK from the tagged source. It runs Go tests, Go vet and Android lint. It takes only the license notices from `dist/`. The app itself has no dependency on GitHub Actions.
+The [release workflow](.github/workflows/release.yml) builds both Windows executables and the Android APK from the tagged source. It runs Go tests, Go vet and Android lint and includes the [license notices](THIRD_PARTY_NOTICES.txt) from the repository root. The app itself has no dependency on GitHub Actions.
 
 **Test without publishing.** Once the workflow is on the default branch, select **Actions → Release distributions → Run workflow**. A manual run produces Windows and unsigned Android build artifacts. It skips signing and publication, even if you select a tag.
 

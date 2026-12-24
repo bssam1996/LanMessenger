@@ -1,1 +1,4 @@
 android/gradlew text eol=lf
+build-dist.cmd text eol=crlf
+THIRD_PARTY_NOTICES.txt text eol=lf
+dist/SHA256SUMS.txt text eol=lf

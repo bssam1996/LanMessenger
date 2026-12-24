@@ -1,4 +1,4 @@
-﻿LanMessenger third-party notices
+LanMessenger third-party notices
 
 Go WebView2 bindings (github.com/wailsapp/go-webview2 v1.0.23)
 
@@ -30,7 +30,7 @@ Go Winloader (github.com/jchv/go-winloader)
 
 # ISC License
 
-Copyright Â© 2021, John Chadwick <john@jchw.io>
+Copyright © 2021, John Chadwick <john@jchw.io>
 
 Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
 

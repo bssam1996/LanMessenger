@@ -1,5 +1,8 @@
 # Run after gradlew assembleRelease. Keep the signing identity outside the checkout.
-param([switch]$CreateKey)
+param(
+    [switch]$CreateKey,
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\dist')
+)
 $ErrorActionPreference = 'Stop'
 $androidHome = $env:ANDROID_HOME
 if (!$androidHome) { $androidHome = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
@@ -32,7 +35,8 @@ try {
     if ($LASTEXITCODE) { throw 'APK signing failed.' }
     & $signer verify --verbose --print-certs $signed
     if ($LASTEXITCODE) { throw 'APK signature verification failed.' }
-    Copy-Item -LiteralPath $signed -Destination (Join-Path $PSScriptRoot '..\dist\LanMessenger.apk')
+    New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+    Copy-Item -LiteralPath $signed -Destination (Join-Path $OutputDirectory 'LanMessenger.apk') -Force
 } finally {
     Remove-Item Env:LAN_SIGN_PASSWORD -ErrorAction SilentlyContinue
 }
