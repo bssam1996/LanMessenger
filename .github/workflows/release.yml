@@ -1,0 +1,117 @@
+name: Release distributions
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: go test -count=1 ./...
+      - run: go vet ./...
+      - name: Build Windows x64 and ARM64
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir release
+          GOARCH=amd64 go build -trimpath -ldflags='-H=windowsgui -s -w' -o release/LanMessenger.exe .
+          GOARCH=arm64 go build -trimpath -ldflags='-H=windowsgui -s -w' -o release/LanMessenger-arm64.exe .
+          cp dist/THIRD_PARTY_NOTICES.txt release/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: release/
+          if-no-files-found: error
+
+  android:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install Android SDK and NDK
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;28.2.13676358'
+      - name: Lint and build unsigned APK
+        working-directory: android
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            args+=("-PreleaseVersion=${GITHUB_REF_NAME#v}")
+          fi
+          bash gradlew --no-daemon lintDebug assembleRelease "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned
+          path: android/build/outputs/apk/release/LanMessenger-release-unsigned.apk
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, android]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      # Only download this run's binaries. No project code runs with release credentials.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-unsigned
+          path: unsigned
+      - run: sdkmanager 'build-tools;36.1.0'
+      - name: Sign and verify Android release
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo '::error::Configure ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD in the release environment.'
+            exit 1
+          fi
+          key=$(mktemp "$RUNNER_TEMP/lanmessenger.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias lanmessenger \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out release/LanMessenger.apk unsigned/LanMessenger-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs release/LanMessenger.apk
+          "$tools/zipalign" -c -P 16 4 release/LanMessenger.apk
+      - name: Generate checksums and publish GitHub Release
+        working-directory: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(LanMessenger.exe LanMessenger-arm64.exe LanMessenger.apk THIRD_PARTY_NOTICES.txt)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "LanMessenger $GITHUB_REF_NAME"

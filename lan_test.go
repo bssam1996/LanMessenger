@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,6 +43,22 @@ func TestLANAddressPolicy(t *testing.T) {
 	}
 }
 
+func TestDiscoveryReplies(t *testing.T) {
+	recent := make(discoveryReplies)
+	now := time.Now()
+	ip := "192.168.1.2"
+	if recent.allow(ip, true, now) || !recent.allow(ip, false, now) ||
+		recent.allow(ip, false, now.Add(5*time.Second)) || !recent.allow(ip, false, now.Add(15*time.Second)) {
+		t.Fatal("reply loop or incorrect discovery rate limit")
+	}
+	for i := 0; i < 600; i++ {
+		recent.allow(net.IPv4(10, 1, byte(i/256), byte(i%256)).String(), false, now)
+	}
+	if len(recent) != 512 || !recent.allow("10.2.0.1", false, now.Add(time.Minute)) {
+		t.Fatal("discovery reply history must be bounded and expire")
+	}
+}
+
 func TestHandshakeAndTransfers(t *testing.T) {
 	store, err := newStore(t.TempDir())
 	if err != nil {
@@ -60,6 +77,22 @@ func TestHandshakeAndTransfers(t *testing.T) {
 		t.Fatal(err)
 	}
 	lan := newLAN(store, serverCert, serverID)
+	ui := &WebUI{store: store, lan: lan}
+	lan.remember(device{Identity: clientID, IP: "192.168.1.42", Seen: time.Now()})
+	setNickname(t, ui, clientID.ID, "Alex", 200)
+	if store.peer(clientID.ID).Status != "" {
+		t.Fatal("a nickname must not create a connection request")
+	}
+	decision, _ := json.Marshal(map[string]string{"id": clientID.ID, "status": "trusted"})
+	recorder := httptest.NewRecorder()
+	ui.decision(recorder, httptest.NewRequest(http.MethodPost, "/api/decision", bytes.NewReader(decision)))
+	if recorder.Code != 400 {
+		t.Fatal("approved a device with no handshake")
+	}
+	alerts := make(chan [3]string, 10)
+	files := make(chan storedMessage, 4)
+	lan.notify = func(peer, title, body string) { alerts <- [3]string{peer, title, body} }
+	store.onFile = func(m storedMessage) { files <- m }
 	mux := http.NewServeMux()
 	mux.HandleFunc("/hello", lan.handleHello)
 	mux.HandleFunc("/message", lan.handleMessage)
@@ -124,6 +157,25 @@ func TestHandshakeAndTransfers(t *testing.T) {
 	post("/message", text, "", 200)
 	post("/file", payload, header, 200)
 	post("/file", payload, header, 200)
+	if len(alerts) != 3 || len(files) != 1 || (<-files).ID != fileID {
+		t.Fatal("expected one alert per request, message and file, with a single file export")
+	}
+	for _, want := range [][3]string{
+		{clientID.ID, "Connection request", "Alex wants to connect"},
+		{clientID.ID, "Alex", "Hello 😀"},
+		{clientID.ID, "Alex", "Received test.txt"},
+	} {
+		if got := <-alerts; got != want {
+			t.Fatalf("unexpected notification %v, want %v", got, want)
+		}
+	}
+	if err := store.update(func(s *State) error { s.Settings.Notifications = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	lan.alert(clientID.ID, "test", "muted")
+	if len(alerts) != 0 {
+		t.Fatal("notifications were disabled")
+	}
 	messages := store.snapshot().Messages
 	if len(messages) != 2 {
 		t.Fatalf("expected deduplicated history, got %d messages", len(messages))
@@ -158,8 +210,8 @@ func TestHandshakeAndTransfers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.peer(clientID.ID).Status != "blocked" || len(reloaded.snapshot().Messages) != 2 {
-		t.Fatal("messages or saved decision did not survive restart")
+	if peer := reloaded.peer(clientID.ID); peer.Status != "blocked" || peer.Nickname != "Alex" || len(reloaded.snapshot().Messages) != 2 {
+		t.Fatal("messages, nickname or saved decision did not survive restart")
 	}
 	if err = reloaded.update(func(s *State) error {
 		s.Settings.RetentionDays = 1
@@ -173,6 +225,75 @@ func TestHandshakeAndTransfers(t *testing.T) {
 	}
 	if len(reloaded.snapshot().Messages) != 1 {
 		t.Fatal("retention did not remove expired history")
+	}
+}
+
+func setNickname(t *testing.T, ui *WebUI, id, nickname string, status int) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"id": id, "nickname": nickname})
+	w := httptest.NewRecorder()
+	ui.nickname(w, httptest.NewRequest(http.MethodPost, "/api/nickname", bytes.NewReader(body)))
+	if w.Code != status {
+		t.Fatalf("nickname %q returned %d, want %d: %s", nickname, w.Code, status, w.Body.String())
+	}
+}
+
+func TestNicknameAndPreviews(t *testing.T) {
+	store, err := newStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, other := randomID()+randomID(), randomID()+randomID()
+	msg := Message{ID: randomID(), PeerID: id, At: time.Now(), Incoming: true, Text: "private text"}
+	if err := store.update(func(state *State) error {
+		state.Peers[id] = Peer{ID: id, Hostname: "Laptop", Status: "trusted", RemoteStatus: "trusted"}
+		state.Favorites = []string{"Laptop"}
+		state.Messages = []storedMessage{{Message: msg}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lan := newLAN(store, tls.Certificate{}, Identity{})
+	ui := &WebUI{store: store, lan: lan}
+	setNickname(t, ui, other, "Unknown", 400)
+	lan.remember(device{Identity: Identity{ID: other, Hostname: "Laptop"}, Seen: time.Now()})
+	setNickname(t, ui, other, "Guest", 200)
+	setNickname(t, ui, other, "", 200)
+	if store.peer(other).ID != "" {
+		t.Fatal("clearing a discovery left an empty peer")
+	}
+
+	check := func(name string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		ui.state(w, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+		var data struct {
+			Peers []peerView `json:"peers"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || len(data.Peers) != 2 {
+			t.Fatal("missing peers", w.Body.String())
+		}
+		for _, p := range data.Peers {
+			if p.ID == other && p.Nickname != "" {
+				t.Fatal("nickname leaked to a different fingerprint")
+			}
+			if p.ID == id && (p.displayName() != name || p.LastText != msg.Text || !p.Favorite || p.Hostname != "Laptop" || p.Status != "trusted" || p.RemoteStatus != "trusted") {
+				t.Fatalf("unexpected view: %+v", p)
+			}
+		}
+	}
+	check("Laptop")
+	setNickname(t, ui, id, "  Sam 😀  ", 200)
+	for _, invalid := range []string{"x\ny", "x\u202ey", strings.Repeat("a", 49)} {
+		setNickname(t, ui, id, invalid, 400)
+	}
+	check("Sam 😀")
+	setNickname(t, ui, id, "Pat", 200)
+	check("Pat")
+	setNickname(t, ui, id, "   ", 200)
+	check("Laptop")
+	if store.snapshot().Messages[0].Text != msg.Text {
+		t.Fatal("renaming changed the message")
 	}
 }
 
@@ -226,6 +347,49 @@ func TestWebLink(t *testing.T) {
 		if _, err := webLink(address); err == nil {
 			t.Errorf("accepted invalid link %q", address)
 		}
+	}
+}
+
+func TestAndroidStorageAndServiceSettings(t *testing.T) {
+	dir := t.TempDir()
+	media := filepath.Join(dir, "attachments")
+	store, err := openStore(dir, media, &AndroidSettings{Background: true, AutoSave: true, Folder: "LanMessenger"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var applied int
+	ui := &WebUI{store: store, onSettings: func(Settings) { applied++ }}
+	save := func(s Settings, want int) {
+		t.Helper()
+		body, _ := json.Marshal(s)
+		resp := httptest.NewRecorder()
+		ui.settings(resp, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewReader(body)))
+		if resp.Code != want {
+			t.Fatalf("settings got %d, wanted %d", resp.Code, want)
+		}
+	}
+	settings := store.settings()
+	settings.Android = &AndroidSettings{}
+	for _, folder := range []string{"", ".", "..", "A/B", "../outside", `A\B`, "  name", "bad\x00name"} {
+		settings.Android.Folder = folder
+		save(settings, http.StatusBadRequest)
+	}
+	settings.Android.Folder = "Chat files"
+	settings.MediaDir = dir
+	save(settings, http.StatusBadRequest)
+	settings.MediaDir = media
+	settings.Startup = false
+	save(settings, http.StatusOK)
+	if applied != 1 {
+		t.Fatalf("expected one settings event, got %d", applied)
+	}
+	reopened, err := openStore(dir, media, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reopened.settings()
+	if got.Startup || got.Android == nil || *got.Android != *settings.Android {
+		t.Fatal("mobile settings did not survive restart")
 	}
 }
 

@@ -10,6 +10,11 @@ import (
 	"unicode"
 )
 
+func validDownloadFolder(name string) bool {
+	return len(name) > 0 && len(name) <= 80 && safeFilename(name) == name &&
+		!strings.ContainsAny(name, "/\\")
+}
+
 func safeFilename(name string) string {
 	name = strings.ReplaceAll(name, "\\", "/")
 	name = filepath.Base(name)

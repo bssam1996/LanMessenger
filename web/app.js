@@ -16,6 +16,7 @@ if (/^[a-f0-9]{64}$/.test(fragment)) {
 const token = sessionStorage.getItem("lan-token") || "";
 let state = null;
 let selected = "";
+let notificationPeer = "";
 let filter = "all";
 let busy = false;
 let refreshing = false;
@@ -56,7 +57,11 @@ function toast(message, error = false) {
 
 function initials(name) {
   return (name || "PC").split(/[-_. ]+/).filter(Boolean).slice(0, 2)
-    .map(word => word[0].toUpperCase()).join("").slice(0, 2) || "PC";
+    .map(word => String.fromCodePoint(word.codePointAt(0)).toUpperCase()).join("") || "PC";
+}
+
+function displayName(peer) {
+  return peer.nickname || peer.hostname;
 }
 
 function currentPeer() {
@@ -84,18 +89,19 @@ function renderList() {
   const peers = state.peers.filter(peer => {
     if (filter === "favorites" && !peer.favorite) return false;
     if (filter === "requests" && peer.status !== "pending") return false;
-    return (peer.hostname + " " + (peer.ip || "")).toLowerCase().includes(term);
+    return [peer.nickname, peer.hostname, peer.ip].some(value => value?.toLowerCase().includes(term));
   });
   for (const peer of peers) {
     const item = node("button", "device" + (peer.id === selected ? " selected" : ""));
     item.type = "button";
-    item.title = peer.hostname + " · " + statusText(peer);
+    const name = displayName(peer);
+    item.title = name + " · " + statusText(peer);
     item.setAttribute("aria-label", item.title);
     const avatarWrap = node("span", "avatar-wrap");
-    avatarWrap.append(node("span", "avatar", initials(peer.hostname)));
+    avatarWrap.append(node("span", "avatar", initials(name)));
     if (peer.online) avatarWrap.append(node("i", "online-dot"));
     const info = node("span", "device-info");
-    info.append(node("strong", "", peer.hostname));
+    info.append(node("strong", "", name));
     const description = peer.status === "pending" || !peer.lastText ? statusText(peer) : peer.lastText;
     info.append(node("small", "", description));
     item.append(avatarWrap, info);
@@ -122,7 +128,7 @@ function renderList() {
   if (!list.children.length) {
     const text = filter === "requests" ? "No pending connection requests." :
       filter === "favorites" ? "Save a hostname or star a device to add a favorite." :
-      term ? "No matching devices." : "Waiting for other PCs on your LAN. Use Add a device if you know its IP address.";
+      term ? "No matching devices." : "Waiting for devices on your LAN. Tap + to find a device by IP address.";
     list.append(node("div", "empty-list", text));
   }
   $("online-count").textContent = state.peers.filter(peer => peer.online).length + " online";
@@ -130,6 +136,21 @@ function renderList() {
   $("request-count").textContent = count;
   $("request-count").hidden = count === 0;
 }
+
+function openConversation(id) {
+  notificationPeer = id;
+  refresh().catch(error => toast(error.message, true));
+}
+
+function mobileBack() {
+  const dialog = document.querySelector("dialog[open]");
+  if (dialog) dialog.close();
+  else if (!$("emoji-picker").hidden) $("emoji-picker").hidden = true;
+  else if (selected) selectPeer("");
+  else return false;
+  return true;
+}
+$("chat-back").addEventListener("click", mobileBack);
 
 function selectPeer(id) {
   if (selected) drafts.set(selected, $("message-input").value);
@@ -166,15 +187,17 @@ async function action(path, data, success) {
 
 function renderChat() {
   const peer = currentPeer();
+  document.body.classList.toggle("chat-open", !!peer);
   $("welcome").hidden = !!peer;
   $("chat").hidden = !peer;
   if (!peer) return;
-  $("chat-avatar").textContent = initials(peer.hostname);
-  $("chat-name").textContent = peer.hostname;
+  const name = displayName(peer);
+  $("chat-avatar").textContent = initials(name);
+  $("chat-name").textContent = name;
   $("chat-status").textContent = statusText(peer) + (peer.ip ? " · " + peer.ip : "");
   $("favorite-button").textContent = peer.favorite ? "★" : "☆";
   $("favorite-button").title = peer.favorite ? "Remove favorite" : "Add to favorites";
-  const signature = JSON.stringify([peer.id, peer.status, peer.remoteStatus, peer.ip]);
+  const signature = JSON.stringify([peer.id, name, peer.status, peer.remoteStatus, peer.ip]);
   if (signature !== lastBanner) {
     lastBanner = signature;
     const banner = $("trust-banner");
@@ -188,7 +211,7 @@ function renderChat() {
     const decision = status => action("/api/decision", {id: peer.id, status},
       status === "trusted" ? "Device accepted" : status === "blocked" ? "Device blocked" : "Device unblocked");
     if (peer.status === "pending") {
-      details.append(node("strong", "", "Allow " + peer.hostname + " to connect?"),
+      details.append(node("strong", "", "Allow " + name + " to connect?"),
         node("small", "", "Accepting allows this device to send messages and files. Your decision is saved."));
       banner.append(details, button("Block", "secondary", () => decision("blocked")),
         button("Accept", "primary", () => decision("trusted")));
@@ -204,7 +227,7 @@ function renderChat() {
       const heading = pending ? "Waiting for approval" :
         peer.remoteStatus === "blocked" ? "Connection declined" : "Connection approval required";
       details.append(node("strong", "", heading),
-        node("small", "", "The other PC must approve your connection before it can receive messages or files."));
+        node("small", "", "The other device must approve your connection before it can receive messages or files."));
       banner.append(details, button("Refresh request", "secondary", connect));
     } else {
       banner.hidden = true;
@@ -250,6 +273,12 @@ function attachmentBubble(message, bubble) {
   const link = node("a", "file-card");
   link.href = mediaURL(message, true);
   link.download = message.filename;
+  if (state.settings.android) {
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      if (event.isTrusted) action("/api/export", {id: message.id, peer: message.peerId, incoming: message.incoming});
+    });
+  }
   const extension = message.filename.includes(".") ? message.filename.split(".").pop().slice(0, 4).toUpperCase() : "FILE";
   const info = node("span", "file-info");
   info.append(node("strong", "", message.filename), node("small", "", fileSize(message.size || 0)));
@@ -344,12 +373,19 @@ async function refresh() {
   refreshing = true;
   try {
     state = await api("/api/state");
+    document.body.classList.toggle("android", !!state.settings.android);
+    $("chat-back").hidden = !state.settings.android;
     applyTheme(state.settings.theme);
     $("self-name").textContent = state.identity.hostname;
     $("self-avatar").textContent = initials(state.identity.hostname);
     $("self-ip").textContent = state.addresses.join(" · ") || "No private LAN address";
     $("self-ip").title = $("self-ip").textContent;
     $("welcome-firewall").hidden = !state.windows;
+    if (notificationPeer && state.peers.some(peer => peer.id === notificationPeer)) {
+      document.querySelector("dialog[open]")?.close();
+      selectPeer(notificationPeer);
+      notificationPeer = "";
+    }
     renderList();
     renderChat();
     if (selected) await loadMessages(selected);
@@ -442,7 +478,7 @@ for (const id of ["file-input", "gif-input"]) {
 }
 $("message-input").addEventListener("input", resizeInput);
 $("message-input").addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !state?.settings.android) {
     event.preventDefault();
     $("composer").requestSubmit();
   }
@@ -506,13 +542,36 @@ $("favorite-form").addEventListener("submit", async event => {
   }
 });
 
+let storageTree = "";
+function setStorageTree(tree) {
+  storageTree = tree;
+  $("folder-label").textContent = tree ? "Local folder" : "Folder name in Downloads";
+  $("download-folder").readOnly = !!tree;
+  $("download-folder").value = tree || state.settings.android.folder;
+  $("reset-folder").hidden = !tree;
+}
+$("choose-folder").addEventListener("click", () => action("/api/open-folder", {}));
+$("reset-folder").addEventListener("click", () => setStorageTree(""));
+
 function showSettings() {
   if (!state) return;
   const settings = state.settings;
   $("theme").value = settings.theme || "system";
   $("startup").checked = settings.startup;
   $("notifications").checked = settings.notifications;
-  $("startup-row").hidden = !state.windows;
+  $("startup-row").hidden = !state.windows && !settings.android;
+  $("background-row").hidden = !settings.android;
+  $("desktop-storage").hidden = !!settings.android;
+  $("android-storage").hidden = !settings.android;
+  if (settings.android) {
+    $("startup-label").textContent = "Start after reboot";
+    $("startup-description").textContent = "Start receiving once you unlock your phone.";
+    $("background").checked = settings.android.background;
+    $("startup").disabled = !$("background").checked;
+    $("auto-save").checked = settings.android.autoSave;
+    setStorageTree(settings.android.tree || "");
+    $("download-folder").required = true;
+  }
   $("firewall-section").hidden = !state.windows;
   $("retention").value = settings.retentionDays;
   $("max-file").value = settings.maxFileMB;
@@ -523,12 +582,17 @@ function showSettings() {
   if (state.startupError) toast(state.startupError, true);
 }
 $("settings-button").addEventListener("click", showSettings);
+$("background").addEventListener("change", () => { $("startup").disabled = !$("background").checked; });
 $("settings-form").addEventListener("submit", async event => {
   event.preventDefault();
   const retentionDays = Number($("retention").value);
   if (retentionDays > 0 && (state.settings.retentionDays === 0 || retentionDays < state.settings.retentionDays) &&
       !confirm("Message history older than " + retentionDays + " days will be removed. Continue?")) return;
   const result = await action("/api/settings", {
+    android: state.settings.android ? {
+      background: $("background").checked, autoSave: $("auto-save").checked,
+      tree: storageTree, folder: storageTree ? state.settings.android.folder : $("download-folder").value.trim()
+    } : undefined,
     startup: $("startup").checked, notifications: $("notifications").checked,
     mediaDir: $("media-dir").value, retentionDays, maxFileMB: Number($("max-file").value),
     theme: $("theme").value
@@ -546,15 +610,57 @@ for (const id of ["firewall-button", "welcome-firewall"]) {
   });
 }
 $("open-folder").addEventListener("click", () => action("/api/open-folder", {}));
+function updateNicknameForm() {
+  const name = $("nickname").value.trim();
+  const peer = currentPeer();
+  $("clear-nickname").hidden = !name;
+  $("nickname-error").hidden = true;
+  const changed = name !== (peer?.nickname || "");
+  $("save-nickname").textContent = changed ? "Save" : "Done";
+}
+
 $("details-button").addEventListener("click", () => {
   const peer = currentPeer();
   if (!peer) return;
   $("detail-name").textContent = peer.hostname;
+  $("nickname").value = peer.nickname || "";
+  updateNicknameForm();
   $("detail-ip").textContent = peer.ip || "Unknown";
   $("detail-id").textContent = peer.id;
   $("block-button").hidden = !peer.status;
   $("block-button").textContent = peer.status === "blocked" ? "Unblock device" : "Block device";
   $("details-dialog").showModal();
+});
+$("nickname").addEventListener("input", updateNicknameForm);
+$("clear-nickname").addEventListener("click", () => {
+  $("nickname").value = "";
+  updateNicknameForm();
+  $("nickname").focus();
+});
+$("nickname-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const id = $("detail-id").textContent;
+  const nickname = $("nickname").value.trim();
+  const peer = currentPeer();
+  const dialog = $("details-dialog");
+  if (id !== peer?.id || nickname === (peer.nickname || "")) {
+    dialog.close();
+    return;
+  }
+  $("save-nickname").disabled = true;
+  try {
+    const saved = await api("/api/nickname", {id, nickname});
+    if ($("detail-id").textContent === id) dialog.close();
+    toast(saved.nickname ? "Nickname saved" : "Nickname removed");
+    await refresh();
+  } catch (error) {
+    if (dialog.open && $("detail-id").textContent === id) {
+      $("nickname-error").textContent = error.message;
+      $("nickname-error").hidden = false;
+    } else toast(error.message, true);
+  } finally {
+    $("save-nickname").disabled = false;
+  }
 });
 $("block-button").addEventListener("click", async () => {
   const peer = currentPeer();
@@ -572,4 +678,6 @@ refresh().catch(error => {
   $("self-ip").textContent = "Disconnected";
   toast(error.message, true);
 });
-setInterval(() => refresh().catch(() => { $("self-ip").textContent = "Disconnected"; }), 2000);
+setInterval(() => {
+  if (!document.hidden || !state?.settings.android) refresh().catch(() => { $("self-ip").textContent = "Disconnected"; });
+}, 2000);

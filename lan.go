@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,7 +43,8 @@ type Identity struct {
 
 type discoveryPacket struct {
 	Identity
-	Version int `json:"version"`
+	Version int  `json:"version"`
+	Reply   bool `json:"reply,omitempty"`
 }
 
 type device struct {
@@ -57,7 +59,7 @@ type LAN struct {
 	store    *Store
 	mu       sync.Mutex
 	devices  map[string]device
-	notify   func(string, string)
+	notify   func(peerID, title, body string)
 	udp      *net.UDPConn
 	server   *http.Server
 	stop     chan struct{}
@@ -151,36 +153,12 @@ func validateCertificate(state tls.ConnectionState, expected string) error {
 type localNetwork struct {
 	IP     net.IP
 	Subnet *net.IPNet
+	// Android binds outgoing traffic to this specific Wi-Fi or Ethernet network.
+	control func(string, string, syscall.RawConn) error
 }
 
 func privateIPv4(ip net.IP) bool {
 	return ip.To4() != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast())
-}
-
-func localNetworks() []localNetwork {
-	var networks []localNetwork
-	interfaces, _ := net.Interfaces()
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, _ := iface.Addrs()
-		for _, addr := range addrs {
-			subnet, ok := addr.(*net.IPNet)
-			if !ok || !privateIPv4(subnet.IP) {
-				continue
-			}
-			ones, bits := subnet.Mask.Size()
-			if bits != 32 || ones < 8 {
-				continue
-			}
-			networks = append(networks, localNetwork{
-				IP:     subnet.IP.To4(),
-				Subnet: &net.IPNet{IP: subnet.IP.Mask(subnet.Mask).To4(), Mask: subnet.Mask},
-			})
-		}
-	}
-	return networks
 }
 
 func broadcastAddress(subnet *net.IPNet) net.IP {
@@ -266,14 +244,39 @@ func (l *LAN) close() {
 	l.server.Close()
 }
 
+// Some Wi-Fi access points deliver broadcasts in only one direction. Reply
+// directly to the packet source on the fixed discovery port, never to a reply.
+type discoveryReplies map[string]time.Time
+
+func (recent discoveryReplies) allow(ip string, reply bool, now time.Time) bool {
+	if reply || now.Before(recent[ip]) {
+		return false
+	}
+	if len(recent) >= 512 {
+		for address, until := range recent {
+			if !now.Before(until) {
+				delete(recent, address)
+			}
+		}
+		if len(recent) >= 512 {
+			return false
+		}
+	}
+	recent[ip] = now.Add(15 * time.Second)
+	return true
+}
+
 func (l *LAN) listenDiscovery() {
 	buffer := make([]byte, 2048)
+	recent := make(discoveryReplies)
+	response, _ := json.Marshal(discoveryPacket{Identity: l.identity, Version: protocolVersion, Reply: true})
 	for {
 		n, addr, err := l.udp.ReadFromUDP(buffer)
 		if err != nil {
 			return
 		}
-		if _, ok := matchingNetwork(addr.IP, nil, localNetworks()); !ok {
+		network, ok := matchingNetwork(addr.IP, nil, localNetworks())
+		if !ok {
 			continue
 		}
 		var packet discoveryPacket
@@ -281,7 +284,11 @@ func (l *LAN) listenDiscovery() {
 			!validID(packet.ID, 32) || !validHostname(packet.Hostname) || packet.ID == l.identity.ID {
 			continue
 		}
-		l.remember(device{Identity: packet.Identity, IP: addr.IP.String(), Seen: time.Now()})
+		now := time.Now()
+		l.remember(device{Identity: packet.Identity, IP: addr.IP.String(), Seen: now})
+		if recent.allow(addr.IP.String(), packet.Reply, now) {
+			sendDiscovery(network, addr.IP, response)
+		}
 	}
 }
 
@@ -313,6 +320,18 @@ func (l *LAN) activeDevices() map[string]device {
 	return devices
 }
 
+func sendDiscovery(network localNetwork, address net.IP, packet []byte) {
+	dialer := net.Dialer{LocalAddr: &net.UDPAddr{IP: network.IP}, Control: network.control}
+	dst := net.UDPAddr{IP: address, Port: lanUDPPort}
+	conn, err := dialer.Dial("udp4", dst.String())
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	conn.SetWriteDeadline(time.Now().Add(time.Second))
+	conn.Write(packet)
+}
+
 func (l *LAN) announceLoop() {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -323,12 +342,7 @@ func (l *LAN) announceLoop() {
 			if ones >= 31 {
 				continue
 			}
-			conn, err := net.DialUDP("udp4", &net.UDPAddr{IP: network.IP}, &net.UDPAddr{IP: broadcastAddress(network.Subnet), Port: lanUDPPort})
-			if err == nil {
-				conn.SetWriteDeadline(time.Now().Add(time.Second))
-				conn.Write(packet)
-				conn.Close()
-			}
+			sendDiscovery(network, broadcastAddress(network.Subnet), packet)
 		}
 		select {
 		case <-l.stop:
@@ -344,7 +358,7 @@ func (l *LAN) client(ip, expected string, timeout time.Duration) (*http.Client, 
 	if !ok {
 		return nil, errors.New("address must belong to a directly connected private IPv4 subnet")
 	}
-	dialer := &net.Dialer{Timeout: 4 * time.Second, LocalAddr: &net.TCPAddr{IP: network.IP}}
+	dialer := &net.Dialer{Timeout: 4 * time.Second, LocalAddr: &net.TCPAddr{IP: network.IP}, Control: network.control}
 	transport := &http.Transport{
 		DisableKeepAlives: true, TLSHandshakeTimeout: 5 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -427,11 +441,11 @@ func (l *LAN) handleHello(w http.ResponseWriter, r *http.Request) {
 	newRequest := false
 	err := l.store.update(func(state *State) error {
 		peer = state.Peers[id]
-		if peer.ID == "" {
-			if len(state.Peers) >= 1024 {
+		if peer.Status == "" {
+			if peer.ID == "" && len(state.Peers) >= 1024 {
 				return errors.New("device limit reached")
 			}
-			peer = Peer{ID: id, Status: "pending"}
+			peer.ID, peer.Status = id, "pending"
 			newRequest = true
 		}
 		peer.Hostname = identity.Hostname
@@ -445,7 +459,7 @@ func (l *LAN) handleHello(w http.ResponseWriter, r *http.Request) {
 	}
 	l.remember(device{Identity: identity, IP: peer.IP, Seen: time.Now()})
 	if newRequest {
-		l.alert("Connection request", peer.Hostname+" wants to connect")
+		l.alert(peer.ID, "Connection request", peer.displayName()+" wants to connect")
 	}
 	writeJSON(w, map[string]string{"status": peer.Status})
 }
@@ -580,9 +594,9 @@ func (l *LAN) refreshLoop() {
 	}
 }
 
-func (l *LAN) alert(title, body string) {
+func (l *LAN) alert(peerID, title, body string) {
 	if l.notify != nil && l.store.settings().Notifications {
-		l.notify(title, body)
+		l.notify(peerID, title, body)
 	}
 }
 
@@ -623,7 +637,7 @@ func (l *LAN) handleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if added {
-		l.alert(peer.Hostname, msg.Text)
+		l.alert(peer.ID, peer.displayName(), msg.Text)
 	}
 	writeJSON(w, map[string]bool{"received": true})
 }
@@ -664,7 +678,7 @@ func (l *LAN) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if added {
-		l.alert(peer.Hostname, "Received "+m.Filename)
+		l.alert(peer.ID, l.store.peer(peer.ID).displayName(), "Received "+m.Filename)
 	}
 	writeJSON(w, map[string]bool{"received": true})
 }

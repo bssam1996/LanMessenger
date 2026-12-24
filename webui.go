@@ -20,12 +20,15 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed web/*
 var assets embed.FS
 
 type WebUI struct {
+	onSettings   func(Settings)
+	exportFile   http.HandlerFunc
 	store        *Store
 	lan          *LAN
 	token        string
@@ -95,10 +98,14 @@ func (u *WebUI) start() (string, error) {
 	mux.HandleFunc("/api/lookup", u.lookup)
 	mux.HandleFunc("/api/connect", u.connect)
 	mux.HandleFunc("/api/decision", u.decision)
+	mux.HandleFunc("/api/nickname", u.nickname)
 	mux.HandleFunc("/api/favorite", u.favorite)
 	mux.HandleFunc("/api/send", u.send)
 	mux.HandleFunc("/api/upload", u.upload)
 	mux.HandleFunc("/api/media", u.media)
+	if u.exportFile != nil {
+		mux.HandleFunc("/api/export", u.exportFile)
+	}
 	mux.HandleFunc("/api/settings", u.settings)
 	mux.HandleFunc("/api/firewall", u.firewall)
 	mux.HandleFunc("/api/open-folder", u.openFolder)
@@ -217,7 +224,7 @@ func (u *WebUI) state(w http.ResponseWriter, r *http.Request) {
 		if !list[i].LastAt.Equal(list[j].LastAt) {
 			return list[i].LastAt.After(list[j].LastAt)
 		}
-		return list[i].Hostname < list[j].Hostname
+		return list[i].displayName() < list[j].displayName()
 	})
 	addresses := []string{}
 	for _, n := range localNetworks() {
@@ -304,7 +311,7 @@ func (u *WebUI) decision(w http.ResponseWriter, r *http.Request) {
 	}
 	err := u.store.update(func(state *State) error {
 		p, ok := state.Peers[request.ID]
-		if !ok {
+		if !ok || p.Status == "" {
 			return errors.New("device has not requested a connection")
 		}
 		p.Status = request.Status
@@ -316,6 +323,54 @@ func (u *WebUI) decision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (u *WebUI) nickname(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var request struct {
+		ID       string  `json:"id"`
+		Nickname *string `json:"nickname"`
+	}
+	if err := decodeJSON(w, r, &request, 2048); err != nil || !validID(request.ID, 32) || request.Nickname == nil {
+		apiError(w, errors.New("invalid nickname request"), 400)
+		return
+	}
+	name := strings.TrimSpace(*request.Nickname)
+	if utf8.RuneCountInString(name) > 48 || strings.IndexFunc(name, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control, unicode.Zl, unicode.Zp)
+	}) >= 0 {
+		apiError(w, errors.New("use a single line of up to 48 characters"), 400)
+		return
+	}
+	// Take the discovery snapshot before locking the store. A nickname alone
+	// never counts as a connection request or a decision to allow messages.
+	discovered, online := u.lan.activeDevices()[request.ID]
+	err := u.store.update(func(state *State) error {
+		p, saved := state.Peers[request.ID]
+		if !saved {
+			if !online {
+				return errors.New("device is no longer available")
+			}
+			if len(state.Peers) >= 1024 {
+				return errors.New("device limit reached")
+			}
+			p = Peer{ID: request.ID, Hostname: discovered.Hostname, IP: discovered.IP}
+		}
+		if name == "" && p.Status == "" {
+			delete(state.Peers, request.ID)
+			return nil
+		}
+		p.Nickname = name
+		state.Peers[request.ID] = p
+		return nil
+	})
+	if err != nil {
+		apiError(w, err, 400)
+		return
+	}
+	writeJSON(w, map[string]string{"nickname": name})
 }
 
 func (u *WebUI) favorite(w http.ResponseWriter, r *http.Request) {
@@ -469,6 +524,12 @@ func (u *WebUI) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings.MediaDir = filepath.Clean(strings.TrimSpace(settings.MediaDir))
+	if old.Android == nil {
+		settings.Android = nil
+	} else if settings.Android == nil || !validDownloadFolder(settings.Android.Folder) || settings.MediaDir != old.MediaDir {
+		apiError(w, errors.New("choose a single folder name under Downloads"), 400)
+		return
+	}
 	if settings.RetentionDays < 0 || settings.RetentionDays > 36500 || settings.MaxFileMB < 1 || settings.MaxFileMB > 2048 {
 		apiError(w, errors.New("retention must be 0–36500 days and file limit 1–2048 MB"), 400)
 		return
@@ -497,6 +558,9 @@ func (u *WebUI) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	if settings.Theme != old.Theme {
 		platformThemeChanged()
+	}
+	if u.onSettings != nil {
+		u.onSettings(settings)
 	}
 	if err := u.store.prune(); err != nil {
 		apiError(w, err, 500)

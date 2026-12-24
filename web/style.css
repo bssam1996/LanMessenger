@@ -213,6 +213,9 @@ dialog::backdrop{background:var(--backdrop)}
 .dialog-header{display:flex;align-items:flex-start;justify-content:space-between;padding:23px 24px 17px;border-bottom:1px solid var(--line)}
 .dialog-header h2{margin:0;font-size:22px;letter-spacing:-.5px}
 .dialog-header p{margin:6px 0 0;color:var(--muted);font-size:13px}
+#detail-name,.trust-text{overflow-wrap:anywhere}
+#nickname-error{color:var(--error)}
+#details-dialog .dialog-footer{flex-wrap:wrap}
 .dialog-section{padding:18px 24px;border-bottom:1px solid var(--line)}
 .dialog-section h3{font-size:14px;margin:0 0 12px;color:var(--heading)}
 .dialog-section p{font-size:13px;color:var(--muted);line-height:1.5;margin:6px 0 12px}
@@ -237,3 +240,51 @@ code{display:block;overflow-wrap:anywhere;padding:9px;background:var(--surface-s
 @media(max-width:530px){.app{grid-template-columns:76px minmax(0,1fr)}.brand{padding:14px 0;flex-direction:column}.brand>div,.self-info,.self-card>.online-dot,.search-box,.filter,.list-title,.device-info,.device-end,.sidebar-footer>div{display:none}.brand .settings-button{margin:auto}.self-card{padding:4px;justify-content:center;margin:0 10px 10px}.list-tools{justify-content:center;margin:0 8px 12px}.filters{margin:0;justify-content:center}.filters .filter.active{display:none}.device-list{padding:0 5px}.device{padding:10px;justify-content:center}.sidebar-footer{justify-content:center;padding:12px 0}.welcome h2{font-size:26px}.welcome-art{transform:scale(.75);width:220px}.welcome{padding:18px}.composer-foot span:first-child{display:none}.composer-tools .gif-button{display:none}.emoji-picker{width:240px;grid-template-columns:repeat(6,minmax(0,1fr))}.field-grid{grid-template-columns:1fr}.chat-heading h2{font-size:16px}.chat-header{gap:8px}.large-avatar{width:36px;height:36px}}
 
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+
+/* Android uses separate device and conversation views on narrow screens. */
+.android{min-width:0}
+.android .composer-foot,.android #chat-back{display:none}
+.android .composer textarea,.android .dialog-section input:not([type=checkbox]){font-size:16px}
+.android .composer-tools .icon-button{width:36px;min-width:36px;height:42px}
+.android .composer-tools .gif-button{display:inline-grid;font-size:11px}
+.android .dialog-header,.android .dialog-section,.android .dialog-footer{padding:16px}
+.android .dialog-section .toggle-row{min-height:44px}
+.android #service-notification{display:block;text-align:center;text-decoration:none;white-space:normal;padding:13px}
+.android .toggle-row input{flex-shrink:0;width:21px;height:21px}
+.android .dialog-section small,.android .theme-row small{font-size:12px}
+.android .dialog-section h3{font-size:16px}
+.android .emoji-picker{max-height:40dvh;overflow:auto;width:min(320px,90vw)}
+.android .message-bubble{font-size:15px}
+.android .messages{padding:16px 12px}
+@media(max-width:750px){
+  .android .app{display:flex;flex-direction:column}
+  .android .sidebar,.android .workspace{flex:1}
+  .android.chat-open .sidebar,.android:not(.chat-open) .workspace{display:none}
+  .android #chat-back{display:inline-grid}
+  .android .brand{flex-direction:row;padding:18px;gap:12px}
+  .android .brand h1{font-size:20px}
+  .android .brand>div,.android .self-info,.android .self-card>.online-dot,.android .device-info,.android .device-end,.android .sidebar-footer>div{display:block}
+  .android .settings-button{margin:0 0 0 auto;font-size:26px}
+  .android .self-card{margin:0 16px 16px;padding:12px}
+  .android .self-info strong,.android .device-info strong{font-size:15px}
+  .android .self-info small,.android .device-info small{font-size:13px}
+  .android .search-box,.android .list-title{display:flex}
+  .android .list-tools,.android .filters{margin:0 16px 12px}
+  .android .filter,.android .filter.active{display:block;flex:1;min-height:38px;font-size:13px;padding:6px}
+  .android .device-list{padding:0 8px}
+  .android .device{padding:12px}
+  .android .empty-list{font-size:15px}
+  .android .sidebar-footer{justify-content:flex-start;padding:12px 18px}
+  .android .chat-header{height:72px;padding:8px;gap:6px}
+  .android .chat-header .icon-button{width:40px;height:44px}
+  .android .chat-heading span{font-size:11px}
+  .android .composer-wrap{padding:6px 8px 10px}
+  .android .composer{padding:6px;min-height:56px}
+  .android .trust-banner{padding:12px;max-height:45dvh;overflow:auto}
+  .android .trust-text{flex-basis:100%;overflow-wrap:anywhere}
+}
+@media(max-height:520px){
+  .android .self-card,.android .sidebar-footer,.android .list-title{display:none}
+  .android .brand{padding:6px 16px}
+  .android .chat-header{height:56px}
+}

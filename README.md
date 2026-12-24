@@ -1,12 +1,13 @@
 # LanMessenger
 
-LanMessenger is a portable, peer-to-peer messaging application for computers on the same local network. It provides a Windows desktop window with a notification-area icon, automatic device discovery, text and file sharing, saved connection approvals, and local message history.
+LanMessenger connects Windows PCs and Android devices on the same local network. It supports automatic discovery, saved connection approvals, text, emojis, local GIFs, files, media, favorites and local message history. No internet connection, cloud account or push server is required.
 
-The networking and storage backend is written in Go. On Windows, the desktop window uses the installed Microsoft Edge WebView2 Runtime to render the embedded interface. All message delivery happens directly between running LanMessenger instances on the LAN.
+Both platforms run the same Go messaging engine and embedded interface. Windows uses WebView2 and a tray icon. Android uses a mobile layout in the system WebView, with Kotlin handling device permissions, file pickers, notifications and the background service.
 
 ## Contents
 
 - [Getting started](#1-getting-started)
+- [Android setup and background delivery](#android-setup-and-background-delivery)
 - [System architecture](#2-system-architecture)
 - [Device discovery and identity](#3-device-discovery-and-identity)
 - [Connection handshake and approval](#4-connection-handshake-and-approval)
@@ -15,6 +16,7 @@ The networking and storage backend is written in Go. On Windows, the desktop win
 - [Network boundaries and firewall](#7-network-boundaries-and-firewall)
 - [Troubleshooting](#8-troubleshooting)
 - [Building from source](#9-building-from-source)
+- [Publishing a GitHub release](#10-publishing-a-github-release)
 
 ## 1. Getting started
 
@@ -24,11 +26,52 @@ The networking and storage backend is written in Go. On Windows, the desktop win
 | --- | --- |
 | Windows executable | [Windows x64](dist/LanMessenger.exe) or [Windows ARM64](dist/LanMessenger-arm64.exe) |
 | Desktop renderer | The locally installed [Microsoft WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) |
-| Network | Two computers on a directly connected private or link-local IPv4 subnet |
+| Android | [Signed APK](dist/LanMessenger.apk) for Android 10 or later, ARM64 or x86-64, with a current Android System WebView |
+| Network | Two devices on a directly connected private or link-local IPv4 subnet |
 | Firewall | TCP 47321 and UDP 47322 permitted for LanMessenger on the local subnet |
 | Storage | A writable local app-data folder and media folder |
 
-### First-time setup
+### Android setup and background delivery
+
+1. Transfer [LanMessenger.apk](dist/LanMessenger.apk) to your phone and open it. If prompted, allow installation from the app you used to open this APK. You can revoke that installation permission afterward.
+2. Connect to the same Wi-Fi or wired LAN as the other device. Open LanMessenger once, allow notifications, and grant [local network access](https://developer.android.com/privacy-and-security/local-network-permission) when Android asks. On Windows, allow the firewall rules described below.
+3. Select the other device or tap **+** and enter its LAN IP. Android displays a stable name such as `Android-1a2b3c4d` derived from its public fingerprint. Star a device to favorite its name.
+4. Tap **Request connection**. On the receiver, tap the notification or open **Requests**. Compare the fingerprints in **Device details** and **Settings → This device**, then accept or block. Both devices remember the decision.
+5. Send a message, pick an emoji, or choose files or GIFs from local storage. Tap an attachment card to save a copy. The back arrow returns to your devices. Tapping a web link hands it to Android, which may open a browser or an associated app using its own network connection.
+
+To hide the persistent listening notification, open **Settings → Hide background notification** in LanMessenger. Turn off **LAN service** in Android settings and leave **Messages and requests** enabled. Keep **Receive in background** on. To bring the notification back, use **Show background notification** and re-enable **LAN service**.
+
+The Android settings below are enabled by default.
+
+| Setting | Behavior |
+| --- | --- |
+| Receive in background | A [connected-device foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types) keeps listening when you leave the screen. **Stop background** in the service notification stops background listening until you reopen the app. Turn the setting off for foreground-only use. |
+| Start after reboot | Starts background reception after the first unlock, subject to Android's startup restrictions. Requires background reception. |
+| Message notifications | Android displays locally generated connection requests, messages and file alerts. Tap an alert to open the conversation. Android notification permissions and channel settings also apply. |
+| Save file copies | Copies sent and received attachments to **Downloads/LanMessenger**. Rename this folder or tap **Choose** to grant access to another local device folder. Cloud storage providers are excluded. |
+
+The private key, settings, history and original attachment files stay in app-private storage excluded from Android backup. Automatic copies take additional space and are visible to users and other apps with access to the chosen folder. Retention removes history entries only. Uninstalling deletes private app data and creates a new identity on reinstall. Exported files remain. Install updates over the existing app with the same signing key to keep the identity.
+
+Android's `INTERNET` permission enables network sockets, including LAN and loopback. The app selects non-VPN Wi-Fi and Ethernet networks, binds outgoing peer sockets to the chosen network, and checks directly connected private IPv4 subnets. The WebView loads only the app's loopback origin. No Firebase or external notification service is involved.
+
+Android [Doze and battery restrictions](https://developer.android.com/training/monitoring-device-state/doze-standby) may suspend network access. If delivery stops, check the Wi-Fi connection, app battery settings and service notification. Reopen the app after a force-stop. Both peers must be reachable at send time. Retry failed sends when the receiver is available.
+
+```mermaid
+flowchart TD
+    Open[Open Android app] --> Bound[Bind local service]
+    Bound --> Core[Go messaging engine]
+    Boot[Boot and unlock] --> Enabled{Startup and background enabled?}
+    Enabled -->|Yes| Service[Foreground service]
+    Service --> Core
+    Core <-->|Local TLS| Peer[Android or desktop peer]
+    Core --> Store[Private history and attachments]
+    Store -->|Optional copy| Files[Downloads or local folder]
+    Core -->|If allowed| Alert[Local notification]
+    Alert -->|Tap| Chat[Conversation]
+    Chat <-->|Loopback| Core
+```
+
+### Windows first-time setup
 
 1. Copy the appropriate executable to a permanent folder on **both** computers, for example `C:\Apps\LanMessenger\`.
 2. Run LanMessenger on each computer. The app creates its local identity and settings, opens the desktop window, and registers itself to start at Windows sign-in by default.
@@ -71,12 +114,14 @@ flowchart TD
 - Use the emoji button to insert an emoji. Use the GIF button for a local animated GIF file, the attachment button for files, or drag files into the conversation.
 - Use the star button to toggle a hostname favorite. The **Favorites** filter shows saved hostnames and their matching devices.
 - Open **Device details** to see the peer's IP address and cryptographic fingerprint, or to block or unblock that device.
+- To name a sender or recipient, open the conversation, select **⋯ → Device details**, enter a **Nickname** of up to 48 characters and choose **Save**. The nickname stays on this device and follows the peer's fingerprint. You can search by nickname or hostname. The original hostname remains in Device details.
+- The nickname replaces the device name in the list, chat header, connection requests and notifications. Message text, filenames and previews stay visible as usual. Select **Clear → Save** to restore the hostname.
 - Closing the Windows desktop window hides it in the notification area. Discovery, receiving, notifications, and retention continue while the app is running.
 - Click the tray icon to reopen the desktop window. Right-click the tray icon and choose **Exit** to stop the application.
 
 ## 2. System architecture
 
-Each computer runs its own complete LanMessenger instance. The desktop renderer talks to its local Go backend over a loopback-only HTTP server. The Go backend handles discovery, identity, authorization, direct peer communication, and disk storage.
+Each device runs its own complete LanMessenger instance. Its interface talks to its local Go backend over a loopback-only HTTP server. The Go backend handles discovery, identity, authorization, direct peer communication, and disk storage. The following example shows two Windows PCs.
 
 ```mermaid
 flowchart TD
@@ -144,7 +189,7 @@ The app uses its fixed LAN listening port to avoid running duplicate LAN instanc
 
 1. The Go backend enumerates active, non-loopback network interfaces with private or IPv4 link-local addresses.
 2. Every five seconds, it sends a small UDP discovery announcement to each eligible interface's directed broadcast address on port `47322`.
-3. The announcement includes the protocol version, hostname, and the device's public-key fingerprint. The receiving peer learns the IP address from the source address of the datagram.
+3. The announcement includes the protocol version, hostname, and the device's public-key fingerprint. The receiver learns the IP from the datagram source. It sends a direct presence reply to that LAN address on port `47322` at most once every 15 seconds per address. Replies never trigger further replies. This helps when Wi-Fi broadcasts work in only one direction.
 4. A device is considered online for 25 seconds after its last announcement, successful identity lookup, or incoming connection request. Saved peers and hostname favorites remain in the interface when offline.
 5. The desktop UI refreshes its device list and selected conversation approximately every two seconds.
 
@@ -160,7 +205,7 @@ Discovery announcements are unauthenticated presence hints. Text and file conten
 
 On first launch, LanMessenger generates an Ed25519 private/public key pair and a self-signed identity certificate. The device ID is the SHA-256 fingerprint of its public key. The identity is saved in `identity.pem` and reused on later launches.
 
-The hostname is the user-facing device label. Trust decisions are bound to the cryptographic fingerprint. A computer with the same hostname and a newly generated key appears as a different identity and requires its own approval. For an initial connection, compare the fingerprint shown in **Device details** with the fingerprint on the other computer's **Settings → This device** screen to independently verify the peer.
+The hostname is the default device label. Local nicknames and trust decisions are bound to the cryptographic fingerprint. A computer with the same hostname and a newly generated key appears as a different identity and requires its own approval. For an initial connection, compare the fingerprint shown in **Device details** with the fingerprint on the other computer's **Settings → This device** screen to independently verify the peer.
 
 ## 4. Connection handshake and approval
 
@@ -347,9 +392,9 @@ Eligible IPv4 address ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
 
 | Traffic | Address / port | Protocol | Purpose |
 | --- | --- | --- | --- |
-| Device discovery | Directed LAN broadcast, UDP 47322 | JSON datagrams | Announces hostname, public-key fingerprint and protocol version. |
+| Device discovery | Directed LAN broadcast and local replies, UDP 47322 | JSON datagrams | Announces hostname, public-key fingerprint and protocol version. |
 | Peer communication | TCP 47321, IPv4 listener with subnet filtering | HTTPS with mutual TLS 1.3 | Identity verification, approval requests, status, text, and file delivery. |
-| Desktop UI | `127.0.0.1`, dynamically assigned port | Local HTTP | Embedded UI assets, chat state, settings, attachment upload and preview. |
+| Desktop and Android UI | `127.0.0.1`, dynamically assigned port | Local HTTP | Embedded UI assets, chat state, settings, attachment upload and preview. |
 
 The LAN identity certificate is self-signed. The client verifies the certificate signature and validity and checks the expected fingerprint, and the recipient checks the sender's fingerprint against its saved approval. The initial trust decision is the user's approval of the presented identity. Independently comparing fingerprints verifies a first connection before approval.
 
@@ -438,6 +483,22 @@ Windows executable icons are embedded through `rsrc_windows_amd64.syso` and `rsr
 go run github.com/tc-hib/go-winres@v0.3.3 simply --icon winres/icon.png --arch amd64,arm64 --manifest none --out rsrc
 ```
 
+### Build Android in PowerShell
+
+Install Go, a recent JDK (tested with JDK 25), Android SDK platform 37, Build Tools 36.1.0 and NDK 28.2.13676358. Set `JAVA_HOME` and `ANDROID_HOME` and put Go on the path. Open the [android](android/) directory in Android Studio or use the Gradle wrapper. The first build may download build dependencies. With the tools and dependencies cached, add `--offline` to Gradle.
+
+```powershell
+Set-Location android
+.\gradlew.bat assembleDebug lintDebug
+.\gradlew.bat assembleRelease
+```
+
+Gradle compiles the Go engine for ARM64 and x86-64, packages both native libraries with the Kotlin UI host, and copies the launcher icon from `winres/icon.png`. The debug APK is in `android/build/outputs/apk/debug/`. The unsigned release APK is in `android/build/outputs/apk/release/`.
+
+For a separate distribution, run `.\sign.ps1 -CreateKey` once on Windows to generate a new private signing identity. For updates, build with a higher version using a command such as `.\gradlew.bat assembleRelease "-PreleaseVersion=1.2.3"`, then run `.\sign.ps1` with the original identity. This signs and verifies the file before copying it to `dist/LanMessenger.apk`. Debug builds and independently signed APKs cannot replace a differently signed installation.
+
+The script keeps `release.p12` and a Windows user-encrypted password file under `%USERPROFILE%\.android\LanMessenger`, outside the repository. Keep a secure backup of the key and its password. The encrypted password file depends on the original Windows profile. Never commit signing credentials.
+
 ### Other platforms
 
 The Go messaging backend and local web UI also build on Linux and macOS with `go build -trimpath -ldflags="-s -w" .`. On those platforms, launch the executable from a terminal and leave it running. They use the local browser UI. Windows-specific native desktop, tray, firewall, and startup integration are available on Windows.
@@ -462,6 +523,8 @@ The Go messaging backend and local web UI also build on Linux and macOS with `go
 | [`desktop_windows.go`](desktop_windows.go) | Native resizable desktop window, embedded WebView2, local-resource restriction and title-bar appearance. |
 | [`platform_windows.go`](platform_windows.go) | System tray, startup registry entry, notifications and firewall helper. |
 | [`platform_other.go`](platform_other.go) | Linux/macOS launch and local browser interface. |
+| [`platform_android.go`](platform_android.go), [`bridge_android.c`](bridge_android.c) | Go service lifecycle, Android socket binding and local JNI events. |
+| [`android/`](android/) | Kotlin activity, local notifications, boot receiver, network monitoring, file storage and APK build. |
 | [`web/`](web/) | Chat and settings HTML, CSS, JavaScript, themes and icons. |
 | [`winres/`](winres/) | Source raster icon for the Windows executable icon resources. |
 | [`lan_test.go`](lan_test.go) and [`desktop_windows_test.go`](desktop_windows_test.go) | Automated checks for LAN address rules, TLS handshake and transfers, local UI access, theme persistence and renderer resource restrictions. |
@@ -469,3 +532,48 @@ The Go messaging backend and local web UI also build on Linux and macOS with `go
 ### Updating an existing installation
 
 Exit the running instance from the tray, replace the executable with the new build, and launch it again. Keep the existing local data directory and identity file so saved history, settings, and trusted-device decisions remain associated with the same identity. Keep the executable path stable to preserve the matching Windows firewall rules and startup registration.
+
+## 10. Publishing a GitHub release
+
+The [release workflow](.github/workflows/release.yml) builds both Windows executables and the Android APK from the tagged source. It runs Go tests, Go vet and Android lint. It takes only the license notices from `dist/`. The app itself has no dependency on GitHub Actions.
+
+**Test without publishing.** Once the workflow is on the default branch, select **Actions → Release distributions → Run workflow**. A manual run produces Windows and unsigned Android build artifacts. It skips signing and publication, even if you select a tag.
+
+### One-time signing setup
+
+Create a GitHub environment named `release` in **Settings → Environments**. Restrict deployments to release tags matching `v*` and limit who can push these tags. Consider requiring approval for the environment. The publishing job needs two [GitHub environment secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the original `release.p12` containing the `lanmessenger` alias |
+| `ANDROID_KEYSTORE_PASSWORD` | The original password shared by the keystore and key |
+
+To upload these secrets using [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`. From this checkout, verify the target repository printed by `gh repo view` before running the upload commands. Use the Windows account that created the signing identity. These commands send the key and password to GitHub for signing. Keep a separate secure backup.
+
+```powershell
+gh repo view --json nameWithOwner --jq .nameWithOwner
+```
+
+```powershell
+$keys = Join-Path $env:USERPROFILE '.android\LanMessenger'
+$password = Get-Content -LiteralPath (Join-Path $keys 'password.dpapi') | ConvertTo-SecureString
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $keys 'release.p12'))) |
+    gh secret set ANDROID_KEYSTORE_BASE64 --env release
+([Net.NetworkCredential]::new('', $password)).Password |
+    gh secret set ANDROID_KEYSTORE_PASSWORD --env release
+```
+
+### Publish a version
+
+Commit and push the source and workflow together. From the commit you want to release, push a new tag in `vMAJOR.MINOR.PATCH` format. For example, to publish version 1.0.2, run
+
+```powershell
+git tag -a v1.0.2 -m "LanMessenger 1.0.2"
+git push origin v1.0.2
+```
+
+Use increasing versions with no leading zeros. The major component can be 0–2099, and minor and patch can each be 0–999. Gradle converts the tag to the Android version name and an increasing numeric version code.
+
+When both builds pass, the publishing job signs and verifies the APK, checks alignment, computes SHA-256 checksums and [creates a GitHub Release](https://cli.github.com/manual/gh_release_create) with generated notes. Missing credentials or a failed signature check stops publication. After correcting the secrets, rerun the failed job from **Actions**.
+
+Release assets include `LanMessenger.exe`, `LanMessenger-arm64.exe`, `LanMessenger.apk`, `THIRD_PARTY_NOTICES.txt` and `SHA256SUMS.txt`. Compare a downloaded file against the checksum list with `Get-FileHash .\LanMessenger.apk -Algorithm SHA256`.

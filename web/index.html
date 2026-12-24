@@ -53,6 +53,7 @@
       </section>
       <section id="chat" class="chat" hidden>
         <header class="chat-header">
+          <button id="chat-back" class="icon-button" aria-label="Back to devices" hidden>←</button>
           <span id="chat-avatar" class="avatar large-avatar"></span>
           <div class="chat-heading"><h2 id="chat-name"></h2><span id="chat-status"></span></div>
           <button id="favorite-button" class="icon-button star-button" aria-label="Toggle favorite" title="Toggle favorite">☆</button>
@@ -81,11 +82,11 @@
     </main>
   </div>
   <dialog id="add-dialog">
-    <div class="dialog-header"><div><h2>Add a device</h2><p>Find a computer on the same local network.</p></div><button class="icon-button close-dialog" aria-label="Close">×</button></div>
+    <div class="dialog-header"><div><h2>Add a device</h2><p>Find a device on the same local network.</p></div><button class="icon-button close-dialog" aria-label="Close">×</button></div>
     <form id="lookup-form" class="dialog-section">
       <label for="ip-input">IP address</label>
       <div class="input-row"><input id="ip-input" required placeholder="192.168.1.42" autocomplete="off"><button class="primary" type="submit">Find</button></div>
-      <small>Find the IP address in LanMessenger on the other computer.</small>
+      <small>Find the IP address in LanMessenger on the other device.</small>
     </form>
     <form id="favorite-form" class="dialog-section">
       <label for="hostname-input">Save a favorite hostname</label>
@@ -105,14 +106,31 @@
             <option value="dark">Dark</option>
           </select>
         </label>
-        <label id="startup-row" class="toggle-row"><span><strong>Start with Windows</strong><small>Run in the notification area when you sign in.</small></span><input type="checkbox" id="startup"></label>
+        <div id="background-row" hidden>
+          <label class="toggle-row"><span><strong>Receive in background</strong><small>Keep listening on the LAN when you leave the app. Uses more battery.</small></span><input type="checkbox" id="background"></label>
+          <a class="secondary" id="service-notification" href="/android/service-notification" aria-describedby="service-notification-help">Hide background notification</a>
+          <small id="service-notification-help">Change only <strong>LAN service</strong> in Android settings. Keep <strong>Messages and requests</strong> on for chat alerts.</small>
+        </div>
+        <label id="startup-row" class="toggle-row"><span><strong id="startup-label">Start with Windows</strong><small id="startup-description">Run in the notification area when you sign in.</small></span><input type="checkbox" id="startup"></label>
         <label class="toggle-row"><span><strong>Message notifications</strong><small>Show connection requests and incoming messages.</small></span><input type="checkbox" id="notifications"></label>
       </div>
       <div class="dialog-section">
         <h3>Storage</h3>
-        <label for="media-dir">Media and file folder</label>
-        <div class="input-row"><input id="media-dir" required><button type="button" id="open-folder" class="secondary">Open</button></div>
-        <small>File copies are saved here. Existing files stay in their current folders.</small>
+        <div id="desktop-storage">
+          <label for="media-dir">Media and file folder</label>
+          <div class="input-row"><input id="media-dir" required><button type="button" id="open-folder" class="secondary">Open</button></div>
+          <small>File copies are saved here. Existing files stay in their current folders.</small>
+        </div>
+        <div id="android-storage" hidden>
+          <label class="toggle-row"><span><strong>Save file copies</strong><small>Automatically copy sent and received files from private storage.</small></span><input type="checkbox" id="auto-save"></label>
+          <label id="folder-label" for="download-folder">Folder name in Downloads</label>
+          <div class="input-row">
+            <input id="download-folder" maxlength="80" placeholder="LanMessenger">
+            <button type="button" class="secondary" id="choose-folder">Choose</button>
+          </div>
+          <button type="button" class="text-button" id="reset-folder" hidden>Use Downloads</button>
+          <small>Tap a file in chat to save another copy. Copies remain after uninstall.</small>
+        </div>
         <div class="field-grid">
           <div><label for="retention">Keep message history (days)</label><input id="retention" type="number" min="0" max="36500" required><small>0 keeps history forever. Saved files are retained.</small></div>
           <div><label for="max-file">File size limit (MB)</label><input id="max-file" type="number" min="1" max="2048" required><small>Applies to incoming and outgoing files.</small></div>
@@ -129,8 +147,17 @@
   </dialog>
   <dialog id="details-dialog">
     <div class="dialog-header"><div><h2>Device details</h2><p id="detail-name"></p></div><button class="icon-button close-dialog" aria-label="Close">×</button></div>
-    <div class="dialog-section"><label>IP address</label><p id="detail-ip"></p><label>Device fingerprint</label><code id="detail-id"></code><small>Compare the fingerprint with the other PC to verify its identity.</small></div>
-    <div class="dialog-footer"><button class="secondary" id="block-button">Block device</button><button class="primary close-dialog">Done</button></div>
+    <form id="nickname-form" class="dialog-section">
+      <label for="nickname">Nickname</label>
+      <div class="input-row">
+        <input id="nickname" type="text" autocomplete="off" dir="auto" placeholder="Add a nickname" aria-describedby="nickname-help">
+        <button type="button" id="clear-nickname" class="secondary" hidden>Clear</button>
+      </div>
+      <small id="nickname-help">Only you see this nickname. Use up to 48 characters. Clear it to restore the hostname.</small>
+      <small id="nickname-error" role="alert" hidden></small>
+    </form>
+    <div class="dialog-section"><label>IP address</label><p id="detail-ip"></p><label>Device fingerprint</label><code id="detail-id"></code><small>Compare the fingerprint with the other device to verify its identity.</small></div>
+    <div class="dialog-footer"><button class="secondary" id="block-button">Block device</button><button class="primary" form="nickname-form" id="save-nickname" type="submit">Done</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

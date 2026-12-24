@@ -13,20 +13,36 @@ import (
 )
 
 type Settings struct {
-	MediaDir      string `json:"mediaDir"`
-	RetentionDays int    `json:"retentionDays"`
-	MaxFileMB     int    `json:"maxFileMB"`
-	Startup       bool   `json:"startup"`
-	Notifications bool   `json:"notifications"`
-	Theme         string `json:"theme"`
+	Android       *AndroidSettings `json:"android,omitempty"`
+	MediaDir      string           `json:"mediaDir"`
+	RetentionDays int              `json:"retentionDays"`
+	MaxFileMB     int              `json:"maxFileMB"`
+	Startup       bool             `json:"startup"`
+	Notifications bool             `json:"notifications"`
+	Theme         string           `json:"theme"`
+}
+
+type AndroidSettings struct {
+	Tree       string `json:"tree,omitempty"`
+	Background bool   `json:"background"`
+	AutoSave   bool   `json:"autoSave"`
+	Folder     string `json:"folder"`
 }
 
 type Peer struct {
 	ID           string `json:"id"`
 	Hostname     string `json:"hostname"`
-	Status       string `json:"status"` // pending, trusted, blocked
+	Nickname     string `json:"nickname,omitempty"` // local only, never part of Identity
+	Status       string `json:"status"`             // empty for a named discovery, pending, trusted, blocked
 	IP           string `json:"ip,omitempty"`
 	RemoteStatus string `json:"remoteStatus,omitempty"`
+}
+
+func (p Peer) displayName() string {
+	if p.Nickname != "" {
+		return p.Nickname
+	}
+	return p.Hostname
 }
 
 type Message struct {
@@ -54,9 +70,10 @@ type State struct {
 }
 
 type Store struct {
-	mu    sync.Mutex
-	path  string
-	state State
+	onFile func(storedMessage)
+	mu     sync.Mutex
+	path   string
+	state  State
 }
 
 func newStore(dir string) (*Store, error) {
@@ -64,10 +81,14 @@ func newStore(dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openStore(dir, filepath.Join(home, "Downloads", "LanMessenger"), nil)
+}
+
+func openStore(dir, media string, android *AndroidSettings) (*Store, error) {
 	s := &Store{path: filepath.Join(dir, "state.json")}
 	s.state = State{
 		Settings: Settings{
-			MediaDir:  filepath.Join(home, "Downloads", "LanMessenger"),
+			MediaDir: media, Android: android,
 			MaxFileMB: 100, Startup: true, Notifications: true, Theme: "system",
 		},
 		Peers: make(map[string]Peer), Favorites: []string{}, Messages: []storedMessage{},
@@ -195,6 +216,9 @@ func (s *Store) record(m storedMessage) (bool, error) {
 		added = true
 		return nil
 	})
+	if added && err == nil && m.FilePath != "" && s.onFile != nil {
+		s.onFile(m)
+	}
 	return added && err == nil, err
 }
 

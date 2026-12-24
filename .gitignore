@@ -10,3 +10,16 @@ WebView2/
 # Temporary build artifacts, including an executable retained while it is running.
 .icon-build-*/
 *.test.exe
+
+# Android generated files and signing credentials
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/build/
+android/local.properties
+android/tasks.log
+*.keystore
+*.jks
+*.p12
+*.dpapi
+*.apk.idsig

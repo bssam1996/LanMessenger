@@ -1,3 +1,5 @@
+//go:build !android
+
 package main
 
 import (
@@ -74,7 +76,7 @@ func run(background bool, dir string, noStartup bool) error {
 		return fmt.Errorf("could not load device identity: %w", err)
 	}
 	lan := newLAN(store, cert, identity)
-	lan.notify = platformNotify
+	lan.notify = func(_, title, body string) { platformNotify(title, body) }
 	if err = lan.start(listener); err != nil {
 		return fmt.Errorf("could not start LAN discovery: %w", err)
 	}
